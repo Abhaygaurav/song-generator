@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from src.exceptions import AudioInputError, ValidationError
-from src.voice_synthesizer import SingerProfile
+from src.config import SingerProfile
 
 
 def validate_mood(mood: Any) -> None:

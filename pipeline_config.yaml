@@ -6,12 +6,18 @@ pipeline:
     host: "http://localhost:11434"
     model: "qwen2.5:7b-instruct"
     timeout_seconds: 60
-  gpt_sovits:
-    root: "../GPT-SoVITS"
+  diffsinger:
+    model_path: "models/diffsinger"
     device: "mps"
+    hop_size: 512
+    sample_rate: 44100
   beat:
-    model: "facebook/musicgen-small"
+    model: "facebook/musicgen-melody"
+    fallback_model: "facebook/musicgen-small"
     default_duration: 30
+  alignment:
+    bpm_tolerance: 5
+    enable_pitch_correction: true
   mix:
     instrumental_gain_db: -6
     intro_offset_ms: 2000
@@ -24,13 +30,9 @@ pipeline:
 # Singer Profiles
 singers:
   - name: "Arijit Singh"
-    reference_audio: "reference_audio/arijit_singh_ref.wav"
-    reference_text: "Tum hi ho, ab tum hi ho"
-    model_version: "v4"
-    custom_weights: null
+    speaker_embedding: "models/embeddings/arijit_singh.npy"
+    vocal_range: [48, 72]
 
   - name: "Shreya Ghoshal"
-    reference_audio: "reference_audio/shreya_ghoshal_ref.wav"
-    reference_text: "Sun raha hai na tu"
-    model_version: "v4"
-    custom_weights: null
+    speaker_embedding: "models/embeddings/shreya_ghoshal.npy"
+    vocal_range: [55, 79]

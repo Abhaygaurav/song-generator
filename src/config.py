@@ -1,16 +1,14 @@
 """Configuration loading and validation for the Bollywood Song Pipeline.
 
 Loads pipeline settings and singer profiles from pipeline_config.yaml.
-Handles YAML parse errors with location info and validates singer profiles
-(reference audio existence, format, and duration).
+Handles YAML parse errors with location info and validates singer profiles.
 """
 import logging
-import os
 import struct
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import yaml
 
@@ -35,13 +33,11 @@ class MixConfig:
 
 @dataclass
 class SingerProfile:
-    """Configuration for a target singer voice."""
+    """Configuration for a target singer voice (DiffSinger backend)."""
 
     name: str
-    reference_audio_path: Path
-    model_version: str  # "v3" or "v4"
-    custom_weights_path: Optional[Path] = None
-    reference_text: str = ""
+    speaker_embedding_path: Optional[Path] = None
+    vocal_range: Tuple[int, int] = (48, 72)
 
 
 @dataclass
@@ -56,23 +52,22 @@ class PipelineConfig:
     ollama_host: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:7b-instruct"
     ollama_timeout: int = 60
-    gpt_sovits_root: Path = field(
-        default_factory=lambda: Path(
-            os.environ.get("GPT_SOVITS_ROOT", "../GPT-SoVITS")
-        )
-    )
-    gpt_sovits_device: str = "mps"
-    beat_model: str = "facebook/musicgen-small"
+    diffsinger_model_path: Path = field(default_factory=lambda: Path("models/diffsinger"))
+    diffsinger_device: str = "mps"
+    diffsinger_hop_size: int = 512
+    diffsinger_sample_rate: int = 44100
+    beat_model: str = "facebook/musicgen-melody"
+    beat_fallback_model: str = "facebook/musicgen-small"
+    alignment_bpm_tolerance: int = 5
+    alignment_pitch_correction: bool = True
 
 
 def _get_hardcoded_defaults() -> PipelineConfig:
     """Return hardcoded default configuration when config file is missing."""
     default_singer = SingerProfile(
         name="Arijit Singh",
-        reference_audio_path=Path("reference_audio/arijit_singh_ref.wav"),
-        model_version="v4",
-        custom_weights_path=None,
-        reference_text="Tum hi ho, ab tum hi ho",
+        speaker_embedding_path=Path("models/embeddings/arijit_singh.npy"),
+        vocal_range=(48, 72),
     )
     return PipelineConfig(
         singers={"arijit singh": default_singer},
@@ -106,18 +101,16 @@ def load_config(config_path: Path) -> PipelineConfig:
         )
         return _get_hardcoded_defaults()
 
-    # Parse YAML - raise ConfigParseError on syntax errors
     try:
         with open(config_path, "r", encoding="utf-8") as f:
             raw = yaml.safe_load(f)
     except yaml.YAMLError as e:
-        # Extract line/column from YAML error
         line = 0
         column = 0
         message = str(e)
         if hasattr(e, "problem_mark") and e.problem_mark is not None:
             mark = e.problem_mark
-            line = mark.line + 1  # YAML uses 0-based lines
+            line = mark.line + 1
             column = mark.column + 1
         if hasattr(e, "problem") and e.problem:
             message = e.problem
@@ -152,16 +145,12 @@ def load_config(config_path: Path) -> PipelineConfig:
     singers: Dict[str, SingerProfile] = {}
     for singer_data in singers_raw:
         name = singer_data.get("name", "")
+        vocal_range = tuple(singer_data.get("vocal_range", [48, 72]))
+        embedding_path = singer_data.get("speaker_embedding")
         profile = SingerProfile(
             name=name,
-            reference_audio_path=Path(singer_data.get("reference_audio", "")),
-            model_version=singer_data.get("model_version", "v4"),
-            custom_weights_path=(
-                Path(singer_data["custom_weights"])
-                if singer_data.get("custom_weights")
-                else None
-            ),
-            reference_text=singer_data.get("reference_text", ""),
+            speaker_embedding_path=Path(embedding_path) if embedding_path else None,
+            vocal_range=vocal_range,
         )
         singers[name.lower()] = profile
 
@@ -171,21 +160,24 @@ def load_config(config_path: Path) -> PipelineConfig:
     ollama_model = ollama_section.get("model", "qwen2.5:7b-instruct")
     ollama_timeout = int(ollama_section.get("timeout_seconds", 60))
 
-    # Parse gpt_sovits settings
-    gpt_sovits_section = pipeline_section.get("gpt_sovits", {})
-    gpt_sovits_root = Path(
-        gpt_sovits_section.get(
-            "root", os.environ.get("GPT_SOVITS_ROOT", "../GPT-SoVITS")
-        )
-    )
-    gpt_sovits_device = gpt_sovits_section.get("device", "mps")
+    # Parse diffsinger settings
+    diffsinger_section = pipeline_section.get("diffsinger", {})
+    diffsinger_model_path = Path(diffsinger_section.get("model_path", "models/diffsinger"))
+    diffsinger_device = diffsinger_section.get("device", "mps")
+    diffsinger_hop_size = int(diffsinger_section.get("hop_size", 512))
+    diffsinger_sample_rate = int(diffsinger_section.get("sample_rate", 44100))
 
     # Parse beat settings
     beat_section = pipeline_section.get("beat", {})
-    beat_model = beat_section.get("model", "facebook/musicgen-small")
+    beat_model = beat_section.get("model", "facebook/musicgen-melody")
+    beat_fallback_model = beat_section.get("fallback_model", "facebook/musicgen-small")
     beat_duration = int(beat_section.get("default_duration", 30))
 
-    # Build config
+    # Parse alignment settings
+    alignment_section = pipeline_section.get("alignment", {})
+    alignment_bpm_tolerance = int(alignment_section.get("bpm_tolerance", 5))
+    alignment_pitch_correction = bool(alignment_section.get("enable_pitch_correction", True))
+
     config = PipelineConfig(
         singers=singers,
         default_singer=pipeline_section.get("default_singer", "arijit singh"),
@@ -195,95 +187,24 @@ def load_config(config_path: Path) -> PipelineConfig:
         ollama_host=ollama_host,
         ollama_model=ollama_model,
         ollama_timeout=ollama_timeout,
-        gpt_sovits_root=gpt_sovits_root,
-        gpt_sovits_device=gpt_sovits_device,
+        diffsinger_model_path=diffsinger_model_path,
+        diffsinger_device=diffsinger_device,
+        diffsinger_hop_size=diffsinger_hop_size,
+        diffsinger_sample_rate=diffsinger_sample_rate,
         beat_model=beat_model,
+        beat_fallback_model=beat_fallback_model,
+        alignment_bpm_tolerance=alignment_bpm_tolerance,
+        alignment_pitch_correction=alignment_pitch_correction,
     )
 
     return config
-
-
-def _has_valid_wav_header(file_path: Path) -> bool:
-    """Check if a file has a valid WAV (RIFF) header."""
-    try:
-        with open(file_path, "rb") as f:
-            header = f.read(12)
-            if len(header) < 12:
-                return False
-            # WAV files start with "RIFF" and contain "WAVE"
-            return header[:4] == b"RIFF" and header[8:12] == b"WAVE"
-    except (OSError, IOError):
-        return False
-
-
-def _has_valid_mp3_header(file_path: Path) -> bool:
-    """Check if a file has a valid MP3 header (ID3 tag or MPEG frame sync)."""
-    try:
-        with open(file_path, "rb") as f:
-            header = f.read(3)
-            if len(header) < 3:
-                return False
-            # ID3 tag
-            if header[:3] == b"ID3":
-                return True
-            # MPEG frame sync (0xFF 0xFB, 0xFF 0xFA, 0xFF 0xF3, 0xFF 0xF2, etc.)
-            if header[0] == 0xFF and (header[1] & 0xE0) == 0xE0:
-                return True
-            return False
-    except (OSError, IOError):
-        return False
-
-
-def _get_audio_duration(file_path: Path) -> Optional[float]:
-    """
-    Get the duration of an audio file in seconds.
-
-    Supports WAV files via the wave module. For MP3 files, attempts
-    a simple frame-based estimate.
-
-    Returns:
-        Duration in seconds, or None if unable to determine.
-    """
-    suffix = file_path.suffix.lower()
-
-    if suffix == ".wav":
-        try:
-            with wave.open(str(file_path), "rb") as wf:
-                frames = wf.getnframes()
-                rate = wf.getframerate()
-                if rate <= 0:
-                    return None
-                return frames / rate
-        except (wave.Error, EOFError, struct.error):
-            return None
-
-    elif suffix == ".mp3":
-        # Simple MP3 duration estimate using file size and assumed bitrate
-        # This is a rough estimate; for production use, a library like mutagen
-        # would be better. But for validation purposes this works.
-        try:
-            import mutagen.mp3
-
-            audio = mutagen.mp3.MP3(str(file_path))
-            return audio.info.length
-        except Exception:
-            # Fallback: rough estimate based on file size assuming 128kbps
-            try:
-                file_size = file_path.stat().st_size
-                # Assume 128kbps = 16000 bytes/sec
-                return file_size / 16000.0
-            except OSError:
-                return None
-
-    return None
 
 
 def validate_singer_profiles(config: PipelineConfig) -> List[str]:
     """
     Validate all singer profiles at startup.
 
-    Checks that reference audio files exist, have valid WAV or MP3 headers,
-    and have duration between 3-10 seconds.
+    Checks that speaker embedding files exist.
 
     Args:
         config: The pipeline configuration to validate
@@ -294,43 +215,10 @@ def validate_singer_profiles(config: PipelineConfig) -> List[str]:
     errors: List[str] = []
 
     for singer_key, profile in config.singers.items():
-        audio_path = profile.reference_audio_path
-
-        # Check file existence
-        if not audio_path.exists():
+        if profile.speaker_embedding_path and not profile.speaker_embedding_path.exists():
             errors.append(
-                f"Singer '{profile.name}': reference audio not found at "
-                f"'{audio_path}'"
-            )
-            continue
-
-        # Check valid header
-        has_valid_header = _has_valid_wav_header(audio_path) or _has_valid_mp3_header(
-            audio_path
-        )
-        if not has_valid_header:
-            errors.append(
-                f"Singer '{profile.name}': reference audio at '{audio_path}' "
-                f"does not have a valid WAV or MP3 header"
-            )
-            continue
-
-        # Check duration
-        duration = _get_audio_duration(audio_path)
-        if duration is None:
-            errors.append(
-                f"Singer '{profile.name}': unable to determine duration of "
-                f"reference audio at '{audio_path}'"
-            )
-        elif duration < 3.0:
-            errors.append(
-                f"Singer '{profile.name}': reference audio duration is "
-                f"{duration:.1f}s (minimum 3s required)"
-            )
-        elif duration > 10.0:
-            errors.append(
-                f"Singer '{profile.name}': reference audio duration is "
-                f"{duration:.1f}s (maximum 10s allowed)"
+                f"Singer '{profile.name}': speaker embedding not found at "
+                f"'{profile.speaker_embedding_path}'"
             )
 
     return errors
