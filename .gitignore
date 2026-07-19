@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.pyo
+.hypothesis/
+.DS_Store
+output/
+*.egg-info/
+dist/
+build/
+.env
+*.wav
+*.mp3
+!reference_audio/*.wav
+GPT_SoVITS/

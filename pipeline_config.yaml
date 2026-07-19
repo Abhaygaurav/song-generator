@@ -1,0 +1,36 @@
+# Pipeline Configuration
+pipeline:
+  output_dir: "output"
+  default_singer: "arijit singh"
+  ollama:
+    host: "http://localhost:11434"
+    model: "qwen2.5:7b-instruct"
+    timeout_seconds: 60
+  gpt_sovits:
+    root: "../GPT-SoVITS"
+    device: "mps"
+  beat:
+    model: "facebook/musicgen-small"
+    default_duration: 30
+  mix:
+    instrumental_gain_db: -6
+    intro_offset_ms: 2000
+    outro_duration_s: 3
+    fade_in_ms: 500
+    fade_out_ms: 3000
+    target_lufs: -14
+    output_format: "wav"
+
+# Singer Profiles
+singers:
+  - name: "Arijit Singh"
+    reference_audio: "reference_audio/arijit_singh_ref.wav"
+    reference_text: "Tum hi ho, ab tum hi ho"
+    model_version: "v4"
+    custom_weights: null
+
+  - name: "Shreya Ghoshal"
+    reference_audio: "reference_audio/shreya_ghoshal_ref.wav"
+    reference_text: "Sun raha hai na tu"
+    model_version: "v4"
+    custom_weights: null
