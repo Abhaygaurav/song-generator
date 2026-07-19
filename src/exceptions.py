@@ -66,7 +66,25 @@ class LyricsStructureError(StageError):
 
 
 class SynthesisError(StageError):
-    """GPT-SoVITS inference failure."""
+    """Voice synthesis failure (legacy)."""
+
+    pass
+
+
+class DiffSingerError(StageError):
+    """DiffSinger inference failure."""
+
+    pass
+
+
+class MidiGenerationError(StageError):
+    """MIDI melody generation failure."""
+
+    pass
+
+
+class AlignmentError(StageError):
+    """BPM/key alignment failure."""
 
     pass
 
